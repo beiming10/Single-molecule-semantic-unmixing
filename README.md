@@ -85,8 +85,7 @@ python generate_pre.py \
   --model_path model/primary_pct.t7 \
   --exp_name figure2_primary \
   --num_classes 3 \
-  --num_points 16384 \
-  --use_2d_features False
+  --num_points 50000
 ```
 
 The exporter processes `cat=1` rows in file order, in blocks of 16,384 points for this example. It pads the final block for inference and writes one class ID (`0`, `1`, or `2`) back to each selected row. Output CSVs retain the original row order and other columns.

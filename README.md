@@ -2,12 +2,14 @@
 
 STORM-Seg is a PyTorch point-cloud segmentation pipeline for classifying individual localizations in three-dimensional stochastic optical reconstruction microscopy (STORM) data. The network combines local PointNet++-style grouping, transformer-based contextual feature learning, and an encoder-decoder segmentation head.
 
-This repository is a code-only release. It intentionally contains no model weights, checkpoints, training logs, or experimental datasets.
+This release includes four Figure 2 point clouds in `Test/` and a pretrained model bundle in `model/model.t7`. After installation, follow [Predict the Figure 2 samples](#predict-the-figure-2-samples) to export per-localization predictions with the primary PCT model.
 
 ## Repository contents
 
 | Path | Purpose |
 | --- | --- |
+| `Test/` | Four Figure 2 CSV files for prediction export |
+| `model/model.t7` | Pretrained model bundle containing the primary PCT and six auxiliary components |
 | `main.py` | Training, fine-tuning, evaluation, losses, metrics, and checkpoint selection |
 | `model.py` | STORM-Seg/PCT encoder-decoder architecture |
 | `data.py` | CSV datasets, coordinate normalization, augmentation, sampling, patch sampling, and optional 2D features |
@@ -18,8 +20,6 @@ This repository is a code-only release. It intentionally contains no model weigh
 | `check_data.py` | Dataset schema inspection utility |
 | `verify_fullcsv_2d.py` | Smoke test for optional full-CSV 2D feature construction |
 | `pointnet2_ops_lib/` | CUDA/C++ PointNet++ operators required by `util.py` |
-
-Only one active copy of each source file is included. Historical backups, notebook checkpoints, compiled extensions, server-specific scripts, data, logs, and trained models are excluded.
 
 ## Input data
 
@@ -32,10 +32,19 @@ Each sample is a CSV file. STORM-Seg expects the following column order:
 
 Additional columns may be present, but the first four columns retain the meaning above. The default three-class configuration uses labels `0`, `1`, and `2`.
 
-Inspect a dataset before training:
+The four bundled files each contain 18 columns. Every row has `cat=1`, which selects it for prediction. Computing three-class accuracy, F1, or IoU requires independent reference labels for those rows.
+
+| File in `Test/` | Localizations |
+| --- | ---: |
+| `Figure2_01.csv` | 46,999 |
+| `Figure2_02.csv` | 35,622 |
+| `Figure2_03.csv` | 26,775 |
+| `Figure2_04.csv` | 43,103 |
+
+Inspect all four files from the repository root.
 
 ```bash
-python check_data.py path/to/train_csv path/to/validation_csv
+python check_data.py Test --max_files 4
 ```
 
 ## Installation
@@ -49,7 +58,7 @@ Linux, an NVIDIA GPU, a CUDA toolkit compatible with the installed PyTorch build
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m pip install ./pointnet2_ops_lib
+python -m pip install --no-build-isolation ./pointnet2_ops_lib
 ```
 
 Confirm that the extension imports successfully:
@@ -58,9 +67,37 @@ Confirm that the extension imports successfully:
 python -c "from pointnet2_ops import pointnet2_utils; print('pointnet2_ops OK')"
 ```
 
+## Predict the Figure 2 samples
+
+The checkpoint identifies the model as `random_mean_full1022_context`. Its `components` dictionary contains `primary`, `geometry`, `context`, `voxel`, `correction`, `shape`, and `context_delta`. The bundled prediction script loads a PCT state dictionary directly. The following workflow runs the primary component only. Reproducing the combined model requires additional inference code for the auxiliary components.
+
+From the repository root, extract the primary weights once.
+
+```bash
+python -c "import torch; b = torch.load('model/model.t7', map_location='cpu', weights_only=True); torch.save(b['components']['primary']['state_dict'], 'model/primary_pct.t7')"
+```
+
+Run the XYZ-input, three-class model on the four CSVs. The command supplies `Test` for both required directory arguments. In prediction mode the script reads only `--test_dir`.
+
+```bash
+python generate_pre.py \
+  --generate_predictions \
+  --train_dir Test \
+  --test_dir Test \
+  --model_path model/primary_pct.t7 \
+  --exp_name figure2_primary \
+  --num_classes 3 \
+  --num_points 16384 \
+  --use_2d_features False
+```
+
+The exporter processes `cat=1` rows in file order, in blocks of 16,384 points for this example. It pads the final block for inference and writes one class ID (`0`, `1`, or `2`) back to each selected row. Output CSVs retain the original row order and other columns.
+
+Look in `checkpoints/figure2_primary/predicted_csv/` for `predicted_Figure2_01.csv` through `predicted_Figure2_04.csv` and `prediction_summary.txt`. Each predicted CSV should have the same number of localizations as its input in the table above.
+
 ## Training
 
-Example three-class training command:
+Provide your own labeled training and validation directories for training. Example three-class training command:
 
 ```bash
 python main.py \
@@ -99,7 +136,7 @@ python main.py \
   --num_classes 3 \
   --num_points 16384 \
   --finetune True \
-  --model_path path/to/model.t7 \
+  --model_path model/primary_pct.t7 \
   --optimizer adamw \
   --lr 0.000005
 ```
@@ -116,27 +153,8 @@ python main.py \
   --num_classes 3 \
   --num_points 16384 \
   --eval True \
-  --model_path path/to/model.t7
+  --model_path model/primary_pct.t7
 ```
-
-## Prediction export
-
-`generate_pre.py` preserves the original CSV rows and updates predictions in the `cat` column. In the current pipeline it predicts only rows whose existing label is `cat=1`; other rows are retained unchanged. Inputs larger than `num_points` are processed in ordered chunks, and a shorter final chunk is temporarily padded for model compatibility before padded predictions are discarded.
-
-```bash
-python generate_pre.py \
-  --train_dir path/to/train_csv \
-  --test_dir path/to/experimental_csv \
-  --exp_name stormseg_prediction \
-  --num_classes 3 \
-  --num_points 16384 \
-  --model_path path/to/model.t7 \
-  --use_chunk False \
-  --spatial_chunk False \
-  --generate_predictions
-```
-
-Predicted files are written to `checkpoints/<exp_name>/predicted_csv/`.
 
 ## Optional 2D features
 
@@ -151,7 +169,7 @@ python verify_fullcsv_2d.py path/to/csv_directory --num_points 128
 ```bash
 python analyze_csv_errors.py \
   --data_dir path/to/test_csv \
-  --model_path path/to/model.t7 \
+  --model_path model/primary_pct.t7 \
   --output_dir outputs/csv_error_analysis \
   --num_points 16384 \
   --num_classes 3
@@ -172,10 +190,6 @@ Run each script with `--help` for the complete option list after installing `poi
 - `num_points`, `num_classes`, `use_2d_features`, and the model architecture must match the checkpoint.
 - Report per-class metrics in addition to support-weighted IoU when classes are imbalanced.
 - Model files loaded with `torch.load` must come from a trusted source.
-
-## Models and data
-
-No model weights or datasets are included. Add download links and data-access conditions separately if these artifacts are released later.
 
 ## License
 

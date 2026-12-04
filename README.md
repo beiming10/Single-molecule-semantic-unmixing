@@ -9,7 +9,7 @@ This release includes four Figure 2 point clouds in `Test/` and a pretrained mod
 | Path | Purpose |
 | --- | --- |
 | `Test/` | Four Figure 2 CSV files for prediction export |
-| `model/model.t7` | Pretrained model bundle containing the primary PCT and six auxiliary components |
+| `model/model.t7` | Pretrained model weights |
 | `main.py` | Training, fine-tuning, evaluation, losses, metrics, and checkpoint selection |
 | `model.py` | STORM-Seg/PCT encoder-decoder architecture |
 | `data.py` | CSV datasets, coordinate normalization, augmentation, sampling, patch sampling, and optional 2D features |
@@ -69,9 +69,7 @@ python -c "from pointnet2_ops import pointnet2_utils; print('pointnet2_ops OK')"
 
 ## Predict the Figure 2 samples
 
-The checkpoint identifies the model as `random_mean_full1022_context`. Its `components` dictionary contains `primary`, `geometry`, `context`, `voxel`, `correction`, `shape`, and `context_delta`. The bundled prediction script loads a PCT state dictionary directly. The following workflow runs the primary component only. Reproducing the combined model requires additional inference code for the auxiliary components.
-
-From the repository root, extract the primary weights once.
+From the repository root, extract the primary PCT weights used by the prediction script.
 
 ```bash
 python -c "import torch; b = torch.load('model/model.t7', map_location='cpu', weights_only=True); torch.save(b['components']['primary']['state_dict'], 'model/primary_pct.t7')"
